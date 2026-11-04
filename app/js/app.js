@@ -7,6 +7,7 @@ import {
 } from './datos.js';
 import { renderPendientes } from './vista-pendientes.js';
 import { renderCalendario } from './vista-calendario.js';
+import { renderCarpetas } from './vista-carpetas.js';
 import {
   crearCaptura, abrirCapturaMovil, abrirAjustes, abrirPosponer, leerPref, pedirNombre,
 } from './formularios.js';
@@ -32,7 +33,8 @@ function irA(v) {
   });
   $('#vista-pendientes').hidden = v !== 'pendientes';
   $('#vista-calendario').hidden = v !== 'calendario';
-  $('#titulo-vista').textContent = v === 'pendientes' ? 'Pendientes' : 'Calendario';
+  $('#vista-carpetas').hidden = v !== 'carpetas';
+  $('#titulo-vista').textContent = { pendientes: 'Pendientes', calendario: 'Calendario', carpetas: 'Carpetas' }[v];
   pintar();
   $('#contenido').scrollTo?.({ top: 0 });
 }
@@ -43,6 +45,7 @@ function pintar() {
   $('#saludo').textContent = nombre ? `${saludoSegunHora()}, ${nombre}` : '';
   $('#saludo').hidden = !nombre;
   if (vista === 'pendientes') renderPendientes($('#vista-pendientes'));
+  else if (vista === 'carpetas') renderCarpetas($('#vista-carpetas'));
   else renderCalendario($('#vista-calendario'));
   // Contador en la navegación
   const finHoy = new Date(); finHoy.setHours(23, 59, 59, 999);
@@ -134,6 +137,7 @@ function atajos(e) {
   if (e.key === 'n' || e.key === 'N' || e.key === '/') { e.preventDefault(); enfocarCaptura(); }
   if (e.key === '1') irA('pendientes');
   if (e.key === '2') irA('calendario');
+  if (e.key === '3') irA('carpetas');
 }
 
 function enfocarCaptura() {

@@ -9,7 +9,7 @@ import {
 } from './datos.js';
 import { parsear } from './parser.js';
 import {
-  crearDesdeTexto, avisoPara, completar, borrar, posponer, restaurar, enPapelera,
+  crearDesdeTexto, avisoPara, completar, borrar, posponer, restaurar, enPapelera, carpetasActivas, contenidoDe,
 } from './acciones.js';
 import {
   fechaCorta, fechaLarga, aInputFecha, aInputHora, tieneHora, sumarDias, sumarMinutos, inicioDia,
@@ -28,6 +28,18 @@ function selectorAnticipo(valor) {
     [1, 2, 3, 4, 5, 6, 7].map((n) => el('option', { value: String(n) }, n === 1 ? '1 día antes' : `${n} días antes`)));
   s.value = valor ? String(valor) : '';
   s.dias = () => (s.value ? Number(s.value) : null);
+  return s;
+}
+
+// En qué carpeta va (tareas, ideas y textos)
+function selectorCarpeta(valor, { conNinguna = true } = {}) {
+  const carpetas = carpetasActivas();
+  const s = el('select.campo', { 'aria-label': 'Carpeta' },
+    conNinguna && el('option', { value: '' }, 'Sin carpeta'),
+    carpetas.map((c) => el('option', { value: c.id }, `📁 ${c.titulo}`)));
+  s.value = valor ?? '';
+  s.carpeta = () => s.value || null;
+  s.hidden = !carpetas.length && conNinguna;
   return s;
 }
 
@@ -103,8 +115,9 @@ export function abrirCapturaMovil() {
 // =====================================================================
 // Tarea
 // =====================================================================
-function formTarea(id, diaInicial) {
+function formTarea(id, diaInicial, carpetaInicial = null) {
   const it = id ? almacen.obtener(id) : null;
+  const carpeta = selectorCarpeta(it ? it.carpeta_id : carpetaInicial);
   const ref = it ? (it.fecha ?? it.aviso) : null;
   const st = {
     fecha: ref ? new Date(ref) : diaInicial ? new Date(diaInicial) : null,
@@ -174,6 +187,7 @@ function formTarea(id, diaInicial) {
       fecha: st.fecha ? iso(st.conHora ? st.fecha : inicioDia(st.fecha)) : null,
       repeticion: repetir.value || null,
       anticipo_dias: st.fecha ? anticipo.dias() : null,
+      carpeta_id: carpeta.carpeta(),
     };
     if (!it || st.tocado) datos.aviso = st.avisar ? avisoPara(st.fecha, st.conHora) : null;
     if (it) await almacen.actualizar(it.id, datos); else await almacen.guardar(datos);
@@ -187,6 +201,7 @@ function formTarea(id, diaInicial) {
     titulo,
     el('div.grupo', {}, el('label.etiqueta', {}, 'Cuándo'), resumen, chips, elegir, avisar, anticipo),
     el('div.fila-doble', {}, urgente, el('div.grupo.sin-margen', {}, repetir)),
+    carpeta,
     nota,
     it?.aviso && el('p.texto-suave', {}, `Aviso programado: ${fechaCorta(it.aviso)}`),
     el('div.botonera', {},
@@ -199,6 +214,115 @@ function formTarea(id, diaInicial) {
 
 export function editarTarea(id) {
   abrirHoja(formTarea(id), { titulo: 'Tarea' });
+}
+
+export function nuevaTareaEnCarpeta(carpetaId) {
+  abrirHoja(formTarea(null, null, carpetaId), { titulo: 'Pendiente' });
+}
+
+// =====================================================================
+// Carpetas, ideas y textos
+// =====================================================================
+/** Crear (sin id) o renombrar una carpeta. alGuardar recibe la carpeta. */
+export function editarCarpeta(id, alGuardar) {
+  const it = id ? almacen.obtener(id) : null;
+  const nombre = el('input.campo', {
+    type: 'text', value: it?.titulo ?? '', placeholder: 'Ej: Facultad, Viaje, Proyecto app', 'aria-label': 'Nombre de la carpeta',
+    maxlength: '60', autofocus: true, enterkeyhint: 'done', autocapitalize: 'sentences',
+  });
+  const guardar = async () => {
+    const t = nombre.value.trim();
+    if (!t) { nombre.focus(); nombre.classList.add('error'); return; }
+    const c = it ? await almacen.actualizar(it.id, { titulo: t }) : await almacen.guardar({ tipo: 'carpeta', titulo: t });
+    cerrarHoja();
+    toast(it ? 'Carpeta renombrada' : `Carpeta "${t}" creada`, { duracion: 2500 });
+    alGuardar?.(c);
+  };
+  nombre.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); guardar(); } });
+
+  let pie = null;
+  if (it) {
+    const { tareas, ideas, textos } = contenidoDe(it.id);
+    const n = tareas.length + ideas.length + textos.length;
+    pie = el('div.botonera', {},
+      el('button.boton-peligro', {
+        type: 'button',
+        onclick: () => {
+          if (n && !confirm(`¿Borrar "${it.titulo}" y lo que tiene adentro (${n})? Va a la papelera 7 días.`)) return;
+          cerrarHoja(); borrar(it.id); alGuardar?.(null);
+        },
+      }, 'Borrar carpeta'),
+      el('button.boton-primario', { type: 'button', onclick: guardar }, 'Guardar'));
+  } else {
+    pie = el('div.botonera', {}, el('button.boton-primario', { type: 'button', onclick: guardar }, 'Crear carpeta'));
+  }
+  abrirHoja(el('div.form', {},
+    el('p.texto-suave', {}, 'Juntá pendientes, ideas y textos de un mismo tema.'),
+    nombre, pie), { titulo: it ? 'Carpeta' : 'Nueva carpeta' });
+}
+
+/** Idea: una frase y, si querés, más detalle. Se puede pasar a pendiente. */
+export function editarIdea(id) {
+  const it = almacen.obtener(id);
+  if (!it) return;
+  const texto = el('textarea.campo', { rows: 2, 'aria-label': 'Idea', maxlength: '300', autofocus: true });
+  texto.value = it.titulo;
+  const nota = el('textarea.campo', { rows: 4, placeholder: 'Desarrollala (opcional)', 'aria-label': 'Detalle' });
+  nota.value = it.nota ?? '';
+  const carpeta = selectorCarpeta(it.carpeta_id, { conNinguna: false });
+
+  const datos = () => ({ titulo: texto.value.trim().slice(0, 300), nota: nota.value.trim() || null, carpeta_id: carpeta.carpeta() });
+  const guardar = async () => {
+    if (!texto.value.trim()) { texto.focus(); texto.classList.add('error'); return; }
+    await almacen.actualizar(id, datos());
+    cerrarHoja();
+    toast('Idea guardada', { duracion: 2000 });
+  };
+  const aPendiente = async () => {
+    if (!texto.value.trim()) { texto.focus(); return; }
+    await almacen.actualizar(id, { ...datos(), tipo: 'tarea', urgente: false });
+    cerrarHoja();
+    toast('Ahora es un pendiente', { accion: 'Ponerle fecha', alAccion: () => editarTarea(id), duracion: 5000 });
+  };
+
+  abrirHoja(el('div.form', {},
+    texto, nota,
+    el('div.grupo', {}, el('label.etiqueta', {}, 'Carpeta'), carpeta),
+    el('div.botonera', {},
+      el('button.boton-peligro', { type: 'button', onclick: () => { cerrarHoja(); borrar(id); } }, 'Borrar'),
+      el('button.boton-suave', { type: 'button', onclick: aPendiente }, '→ Pendiente'),
+      el('button.boton-primario', { type: 'button', onclick: guardar }, 'Guardar')),
+  ), { titulo: '💡 Idea' });
+}
+
+/** Texto: título y contenido largo (notas, borradores, apuntes) */
+export function editarTexto(id, { carpetaId = null, tituloInicial = '' } = {}) {
+  const it = id ? almacen.obtener(id) : null;
+  const titulo = el('input.campo', {
+    type: 'text', value: it?.titulo ?? tituloInicial, placeholder: 'Título', 'aria-label': 'Título',
+    maxlength: '300', autofocus: !it && !tituloInicial,
+  });
+  const cuerpo = el('textarea.campo.texto-largo', { rows: 12, placeholder: 'Escribí acá…', 'aria-label': 'Texto' });
+  cuerpo.value = it?.nota ?? '';
+  const carpeta = selectorCarpeta(it ? it.carpeta_id : carpetaId, { conNinguna: false });
+
+  const guardar = async () => {
+    const t = titulo.value.trim() || cuerpo.value.trim().split('\n')[0].slice(0, 80);
+    if (!t) { cuerpo.focus(); return; }
+    const datos = { tipo: 'texto', titulo: t, nota: cuerpo.value.replace(/\s+$/, '') || null, carpeta_id: carpeta.carpeta() };
+    if (it) await almacen.actualizar(it.id, datos); else await almacen.guardar(datos);
+    cerrarHoja();
+    toast(it ? 'Texto guardado' : 'Texto creado', { duracion: 2000 });
+  };
+
+  abrirHoja(el('div.form', {},
+    titulo, cuerpo,
+    el('div.grupo', {}, el('label.etiqueta', {}, 'Carpeta'), carpeta),
+    el('div.botonera', {},
+      it && el('button.boton-peligro', { type: 'button', onclick: () => { cerrarHoja(); borrar(it.id); } }, 'Borrar'),
+      el('button.boton-primario', { type: 'button', onclick: guardar }, 'Guardar')),
+  ), { titulo: '📝 Texto', clase: 'hoja-texto' });
+  if (tituloInicial && !it) setTimeout(() => cuerpo.focus(), 250);
 }
 
 // =====================================================================
@@ -323,6 +447,9 @@ export function abrirPosponer(id) {
   const it = almacen.obtener(id);
   if (!it || it.completada_en || it.borrada_en) return;
   if (it.tipo === 'evento') { editarEvento(id); return; }
+  if (it.tipo === 'idea') { editarIdea(id); return; }
+  if (it.tipo === 'texto') { editarTexto(id); return; }
+  if (it.tipo === 'carpeta') return;
   const accion = (fn) => () => { cerrarHoja(); fn(); };
   abrirHoja(el('div.form', {},
     el('p.posponer-titulo', {}, it.titulo),
@@ -341,6 +468,8 @@ export function abrirPosponer(id) {
 // =====================================================================
 // Papelera
 // =====================================================================
+const ICONO_TIPO = { carpeta: '📁 ', idea: '💡 ', texto: '📝 ' };
+
 export function abrirPapelera() {
   const lista = el('ul.lista-papelera');
   const pintar = () => {
@@ -349,10 +478,19 @@ export function abrirPapelera() {
       const cuando = it.borrada_en ?? it.completada_en;
       return el('li.papelera-item', {},
         el('div.papelera-texto', {},
-          el('span.papelera-titulo', {}, it.titulo),
+          el('span.papelera-titulo', {}, `${ICONO_TIPO[it.tipo] ?? ''}${it.titulo}`),
           el('span.texto-suave', {}, `${it.completada_en && !it.borrada_en ? 'Completada' : 'Borrada'} · ${fechaCorta(cuando)}`)),
         el('button.boton-suave.chico', { type: 'button', onclick: async () => { await restaurar(it.id); pintar(); toast('Restaurada'); } }, 'Restaurar'),
-        el('button.boton-icono.peligro', { type: 'button', 'aria-label': 'Eliminar para siempre', onclick: async () => { await almacen.eliminar(it.id); pintar(); } }, '✕'),
+        el('button.boton-icono.peligro', {
+          type: 'button', 'aria-label': 'Eliminar para siempre',
+          onclick: async () => {
+            // Una carpeta se va con lo que se borró junto con ella
+            if (it.tipo === 'carpeta') {
+              for (const h of almacen.todos()) if (h.carpeta_id === it.id && h.borrada_en === it.borrada_en) await almacen.eliminar(h.id);
+            }
+            await almacen.eliminar(it.id); pintar();
+          },
+        }, '✕'),
       );
     }) : [el('li.texto-suave', {}, 'Vacía.')]));
   };
@@ -454,8 +592,8 @@ export async function abrirAjustes() {
           : el('p.texto-suave', {}, 'Sin sesión.'))
         : el('p.texto-suave', {}, 'Modo local: lo que anotás se guarda solo en este dispositivo. Configurá Supabase (ver README) para sincronizar PC y celular.')),
     el('div.grupo', {}, el('label.etiqueta', {}, 'Atajos en la PC'),
-      el('p.texto-suave', {}, 'N o / anotar · 1 Pendientes · 2 Calendario · Esc cerrar')),
-    el('p.texto-suave.version', {}, 'Al día · v4'),
+      el('p.texto-suave', {}, 'N o / anotar · 1 Pendientes · 2 Calendario · 3 Carpetas · Esc cerrar')),
+    el('p.texto-suave.version', {}, 'Al día · v5'),
   ), { titulo: 'Ajustes' });
 }
 

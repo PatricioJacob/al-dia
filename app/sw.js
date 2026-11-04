@@ -5,11 +5,11 @@
 // Cambiá VERSION cada vez que publiques cambios.
 // =====================================================================
 
-const VERSION = 'al-dia-v4';
+const VERSION = 'al-dia-v5';
 const ARCHIVOS = [
   './', 'index.html', 'manifest.webmanifest', 'css/estilos.css',
   'js/app.js', 'js/config.js', 'js/datos.js', 'js/fechas.js', 'js/parser.js',
-  'js/notificaciones.js', 'js/acciones.js', 'js/vista-pendientes.js', 'js/vista-calendario.js', 'js/formularios.js', 'js/ui.js',
+  'js/notificaciones.js', 'js/acciones.js', 'js/vista-pendientes.js', 'js/vista-calendario.js', 'js/vista-carpetas.js', 'js/formularios.js', 'js/ui.js',
   'iconos/icono-192.png', 'iconos/icono-512.png', 'iconos/apple-touch-icon.png',
 ];
 

@@ -28,7 +28,7 @@ const leer = (k, def) => { try { return JSON.parse(localStorage.getItem(k)) ?? d
 const escribir = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* sin espacio */ } };
 
 const CAMPOS = ['id', 'tipo', 'titulo', 'nota', 'urgente', 'fecha', 'fin', 'aviso', 'repeticion',
-  'anticipo_dias', 'completada_en', 'borrada_en', 'creado_en', 'actualizado_en'];
+  'anticipo_dias', 'carpeta_id', 'completada_en', 'borrada_en', 'creado_en', 'actualizado_en'];
 const limpiar = (it) => Object.fromEntries(CAMPOS.filter((c) => c in it).map((c) => [c, it[c]]));
 
 class Almacen {

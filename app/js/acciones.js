@@ -21,7 +21,8 @@ export function avisoPara(fecha, conHora) {
 }
 
 /** Captura rápida: texto libre -> tarea (o evento) guardada */
-export async function crearDesdeTexto(texto, tipo = 'tarea') {
+export async function crearDesdeTexto(texto, tipo = 'tarea', carpetaId = null) {
+  if (tipo === 'idea') return almacen.guardar({ tipo: 'idea', titulo: texto.trim().slice(0, 300), carpeta_id: carpetaId });
   const r = parsear(texto);
   if (tipo === 'evento') {
     const inicio = r.fecha ?? (() => { const d = new Date(); d.setMinutes(0, 0, 0); return sumarMinutos(d, 60); })();
@@ -35,6 +36,7 @@ export async function crearDesdeTexto(texto, tipo = 'tarea') {
   return almacen.guardar({
     tipo: 'tarea', titulo: r.titulo, urgente: r.urgente,
     fecha: iso(r.fecha), aviso: avisoPara(r.fecha, r.conHora), repeticion: r.repeticion,
+    ...(carpetaId ? { carpeta_id: carpetaId } : {}),
   });
 }
 
@@ -63,17 +65,35 @@ export async function completar(id) {
   toast('Completada', { accion: 'Deshacer', alAccion: () => almacen.actualizar(id, { completada_en: null }) });
 }
 
-/** Mandar a la papelera (7 días) */
+const NOMBRE_BORRADO = { evento: 'Evento borrado', carpeta: 'Carpeta borrada', idea: 'Idea borrada', texto: 'Texto borrado' };
+
+/** Mandar a la papelera (7 días). Una carpeta se lleva su contenido. */
 export async function borrar(id) {
   const it = almacen.obtener(id);
   if (!it) return;
-  await almacen.actualizar(id, { borrada_en: new Date().toISOString() });
-  toast(it.tipo === 'evento' ? 'Evento borrado' : 'Tarea borrada', {
-    accion: 'Deshacer', alAccion: () => almacen.actualizar(id, { borrada_en: null }),
+  const cuando = new Date().toISOString();
+  const hijos = it.tipo === 'carpeta' ? activas().filter((h) => h.carpeta_id === id) : [];
+  await almacen.actualizar(id, { borrada_en: cuando });
+  for (const h of hijos) await almacen.actualizar(h.id, { borrada_en: cuando });
+  toast(NOMBRE_BORRADO[it.tipo] ?? 'Tarea borrada', {
+    accion: 'Deshacer', alAccion: () => restaurar(id),
   });
 }
 
-export const restaurar = (id) => almacen.actualizar(id, { borrada_en: null, completada_en: null });
+/** Sacar de la papelera. Una carpeta vuelve con lo que se borró junto con ella;
+ *  algo de una carpeta borrada trae de vuelta también a la carpeta. */
+export async function restaurar(id) {
+  const it = almacen.obtener(id);
+  if (!it) return;
+  if (it.tipo === 'carpeta' && it.borrada_en) {
+    for (const h of almacen.todos()) {
+      if (h.carpeta_id === id && h.borrada_en === it.borrada_en) await almacen.actualizar(h.id, { borrada_en: null });
+    }
+  }
+  const carpeta = it.carpeta_id && almacen.obtener(it.carpeta_id);
+  if (carpeta?.borrada_en) await almacen.actualizar(carpeta.id, { borrada_en: null });
+  return almacen.actualizar(id, { borrada_en: null, completada_en: null });
+}
 
 /** Posponer un aviso: minutos o 'manana' (mañana 9:00) */
 export async function posponer(id, minutos) {
@@ -97,6 +117,11 @@ export const tareasActivas = () => activas().filter((i) => i.tipo === 'tarea');
 export const eventosActivos = () => activas().filter((i) => i.tipo === 'evento');
 export const enPapelera = () => almacen.todos()
   .filter((i) => i.borrada_en || i.completada_en)
+  // Lo que se borró junto con su carpeta se muestra solo como la carpeta
+  .filter((i) => {
+    const c = i.carpeta_id && almacen.obtener(i.carpeta_id);
+    return !(c && c.borrada_en && c.borrada_en === i.borrada_en);
+  })
   .sort((a, b) => new Date(b.borrada_en ?? b.completada_en) - new Date(a.borrada_en ?? a.completada_en));
 
 /** Momento de referencia de una tarea (aviso o fecha) */
@@ -120,6 +145,8 @@ export function secciones(ahora = new Date()) {
   const sinFecha = [];
   for (const t of tareasActivas()) {
     const m = momento(t);
+    // Lo de una carpeta sin fecha queda en su carpeta ("para más tarde")
+    if (!m && t.carpeta_id && !t.urgente) continue;
     if (!m) (t.urgente ? atencion : sinFecha).push(t);
     else if (m <= finHoy || t.urgente) atencion.push(t);
     else proximas.push(t);
@@ -141,6 +168,33 @@ export function secciones(ahora = new Date()) {
 
   return { atencion, proximas, sinFecha, eventosHoy };
 }
+
+// ---------------------------------------------------------------------
+// Carpetas
+// ---------------------------------------------------------------------
+export const carpetasActivas = () => activas().filter((i) => i.tipo === 'carpeta')
+  .sort((a, b) => a.titulo.localeCompare(b.titulo, 'es', { sensitivity: 'base' }));
+
+/** Lo que hay adentro de una carpeta, separado por tipo */
+export function contenidoDe(carpetaId) {
+  const adentro = activas().filter((i) => i.carpeta_id === carpetaId);
+  const recientes = (a, b) => new Date(b.actualizado_en ?? b.creado_en) - new Date(a.actualizado_en ?? a.creado_en);
+  const tareas = adentro.filter((i) => i.tipo === 'tarea').sort((a, b) => {
+    const ma = momento(a); const mb = momento(b);
+    if (ma && mb) return ma - mb;
+    return ma ? -1 : mb ? 1 : new Date(b.creado_en) - new Date(a.creado_en);
+  });
+  return {
+    tareas,
+    ideas: adentro.filter((i) => i.tipo === 'idea').sort(recientes),
+    textos: adentro.filter((i) => i.tipo === 'texto').sort(recientes),
+  };
+}
+
+export const nombreCarpeta = (id) => {
+  const c = id && almacen.obtener(id);
+  return c && !c.borrada_en ? c.titulo : null;
+};
 
 /** Todo lo que cae en un día (para el calendario) */
 export function delDia(dia) {

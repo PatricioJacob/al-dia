@@ -3,7 +3,7 @@
 // =====================================================================
 
 import { el } from './ui.js';
-import { secciones, completar, vencida, momento, enPapelera } from './acciones.js';
+import { secciones, completar, vencida, momento, enPapelera, nombreCarpeta } from './acciones.js';
 import { fechaCorta, hora, tieneHora, NOMBRE_REPETICION } from './fechas.js';
 import { editarTarea, editarEvento, abrirPapelera } from './formularios.js';
 import { nombreUsuario } from './datos.js';
@@ -58,7 +58,7 @@ export function renderPendientes(cont) {
 }
 
 // ---------------------------------------------------------------------
-export function filaTarea(t, ahora = new Date()) {
+export function filaTarea(t, ahora = new Date(), { mostrarCarpeta = true } = {}) {
   const m = momento(t);
   const venc = vencida(t, ahora);
   const meta = [];
@@ -71,6 +71,8 @@ export function filaTarea(t, ahora = new Date()) {
   if (t.anticipo_dias && m) meta.push(el('span.dato', { title: 'Aviso anticipado' }, el('span.icono', { 'aria-hidden': 'true' }, '⏳'),
     t.anticipo_dias === 1 ? '1 día antes' : `${t.anticipo_dias} días antes`));
   if (t.repeticion) meta.push(el('span.dato', {}, el('span.icono', { 'aria-hidden': 'true' }, '↻'), NOMBRE_REPETICION[t.repeticion]));
+  const carpeta = mostrarCarpeta && nombreCarpeta(t.carpeta_id);
+  if (carpeta) meta.push(el('span.dato', {}, el('span.icono', { 'aria-hidden': 'true' }, '📁'), carpeta));
   if (t.nota) meta.push(el('span.dato.nota-indicador', { title: t.nota }, '✎ Nota'));
 
   const li = el(`li.tarea${t.urgente ? '.urgente' : ''}${venc ? '.es-vencida' : ''}`, { dataset: { id: t.id } },
